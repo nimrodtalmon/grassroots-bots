@@ -406,5 +406,6 @@ Future<void> main(List<String> argv) async {
   } catch (e) {
     say('FAILED $e');
   }
+  await stdout.flush();
   exit(ok ? 0 : 1);
 }

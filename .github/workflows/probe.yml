@@ -60,6 +60,7 @@ jobs:
       - name: The whole game
         working-directory: glp/servers/gbot
         run: |
+          set -o pipefail
           sleep ${{ github.event.inputs.wait || '0' }}
           curl -s -H "Authorization: Bearer ${{ github.token }}" -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/${{ github.repository }}/contents/bot.txt?ref=${{ github.event.inputs.page || 'cloud' }}" > /tmp/bot.txt
           head -1 /tmp/bot.txt

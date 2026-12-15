@@ -145,8 +145,11 @@ Future<void> main(List<String> argv) async {
     }
     final friends = notices(host.ui).where((n) => ctorArgs(n).$1 == 'connected').map((n) => displayText(ctorArgs(n).$2.single)).toList();
     var ok = friends.isNotEmpty;
+    if (!ok) say('PROBE: no friendship with the bot within $seconds s');
     if (ok && argv.contains('--play')) ok = await play(host, core, friends.first, stop, bare: bare, store: store.path);
     await host.save();
+    say(ok ? 'PROBE OK' : 'PROBE FAILED');
+    await stdout.flush();
     exit(ok ? 0 : 1);
   }, zoneSpecification: ZoneSpecification(print: (self, parent, zone, line) {
     if (line.contains('CERTIFICATE REFUSED')) return;
