@@ -1,0 +1,64 @@
+# The path a phone takes to a bot, from another machine on the internet: a person's headless agent
+# (overlay/servers/gbot/bin/probe.dart) accepts the bot, opens its current link, befriends it, gets Chess, invites
+# it and plays; the bot must answer.  The person's key goes to the branch accept first, so that the bot accepts it,
+# a headless agent having no attestation.
+name: Probe a bot
+on:
+  workflow_dispatch:
+    inputs:
+      page:
+        description: 'The bot: cloud or studio'
+        default: cloud
+      wait:
+        description: Seconds to wait before opening the link
+        default: '0'
+      reuse:
+        description: 'yes: the same key as the last run that kept one, from this machine (another address)'
+        default: 'no'
+permissions:
+  contents: write
+env:
+  GLP_REPO: nimrodtalmon/GLP-nimrod
+  GLP_REF: gpm-integration
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: bots }
+      - uses: actions/checkout@v4
+        with: { repository: '${{ env.GLP_REPO }}', ref: '${{ env.GLP_REF }}', path: glp }
+      - run: cp -r bots/overlay/. glp/
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.47.9', channel: stable }
+      - run: sudo apt-get install -y libsodium23
+      - name: Chess, compiled for the person
+        working-directory: glp/glp_runtime
+        run: |
+          dart pub get >/dev/null
+          printf ':artefact ../programs/gce/chess/chess ../programs/social/graph/core\n:quit\n' | dart run bin/glp_repl.dart 2>&1 | grep -i wrote
+      - name: The kept key, where asked
+        if: ${{ github.event.inputs.reuse == 'yes' }}
+        uses: actions/cache@v4
+        with:
+          path: /tmp/probe/identity.json
+          key: probe-identity-${{ github.run_id }}
+          restore-keys: probe-identity-
+      - name: The person's key, sent to the bots
+        working-directory: glp/servers/gbot
+        run: |
+          dart pub get >/dev/null
+          dart run bin/probe.dart --programs ../../programs --data /tmp/probe --seconds 1 2>&1 | grep '] KEY ' | sed 's/.* KEY //' > /tmp/key.txt
+          cat /tmp/key.txt
+          d=$(mktemp -d); cp /tmp/key.txt $d/accept.txt
+          (cd $d && git init -q -b accept && git add accept.txt && git -c user.name=probe -c user.email=probe@users.noreply.github.com commit -qm "A test person's key" && git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" accept)
+          sleep 60
+      - name: The whole game
+        working-directory: glp/servers/gbot
+        run: |
+          sleep ${{ github.event.inputs.wait || '0' }}
+          curl -s -H "Authorization: Bearer ${{ github.token }}" -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/${{ github.repository }}/contents/bot.txt?ref=${{ github.event.inputs.page || 'cloud' }}" > /tmp/bot.txt
+          head -1 /tmp/bot.txt
+          key=$(sed -n 4p /tmp/bot.txt); link=$(sed -n 7p /tmp/bot.txt)
+          dart run bin/probe.dart --programs ../../programs --data /tmp/probe --vouch "$key" --link "$link" --seconds 600 --play 2>&1 | grep -v -E 'Retransmitting|Peer updated|settled' | cut -c1-220

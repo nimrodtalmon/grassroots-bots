@@ -1,0 +1,78 @@
+# The cloud bot: the Grassroots Bot on a GitHub machine, up to six hours a run, each run starting the next as it
+# ends, the bot coming back under a fresh key and link.  Its page, with its key and current invitation link, is the
+# branch cloud (bot.txt):  https://raw.githubusercontent.com/nimrodtalmon/grassroots-bots/cloud/bot.txt
+name: Cloud bot
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['overlay/**', '.github/workflows/cloud-bot.yml']
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: cloud-bot
+  cancel-in-progress: true
+env:
+  GLP_REPO: nimrodtalmon/GLP-nimrod
+  GLP_REF: gpm-integration
+jobs:
+  bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: bots }
+      - uses: actions/checkout@v4
+        with: { repository: '${{ env.GLP_REPO }}', ref: '${{ env.GLP_REF }}', path: glp }
+      - name: The bot laid on GLP
+        run: cp -r bots/overlay/. glp/
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.47.9', channel: stable }
+      - run: sudo apt-get install -y libsodium23 jq
+      - name: The apps, compiled for the bot
+        working-directory: glp/glp_runtime
+        run: |
+          dart pub get >/dev/null
+          for p in chess/chess tictactoe/tictactoe; do
+            printf ':artefact ../programs/gce/%s ../programs/social/graph/core\n:quit\n' "$p" | dart run bin/glp_repl.dart 2>&1 | grep -i wrote || true
+          done
+      - name: The bot, its key and link published as they change
+        working-directory: glp/servers/gbot
+        run: |
+          dart pub get >/dev/null
+          nohup dart run bin/gbot.dart --programs ../../programs --data /tmp/gbot --port 6001 > /tmp/gbot.log 2>&1 &
+          push() {  # push(branch, file): the file alone on the branch
+            d=$(mktemp -d); cp "$2" "$d/$(basename "$2")"
+            (cd $d && git init -q -b "$1" && git add . && git -c user.name="Grassroots Bot" -c user.email="bot@users.noreply.github.com" commit -qm "$1" && git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "$1")
+          }
+          last=""
+          end=$(( $(date +%s) + 345*60 ))
+          while [ $(date +%s) -lt $end ]; do
+            sleep 20
+            s=$(curl -s http://127.0.0.1:6001/status.json || true)
+            link=$(echo "$s" | jq -r '.link // empty' 2>/dev/null || true)
+            key=$(echo "$s" | jq -r '.key // empty' 2>/dev/null || true)
+            if [ -n "$link" ] && [ "$link" != "$last" ]; then
+              last="$link"
+              printf 'The Grassroots Bot, on a GitHub machine (%s UTC)\n\nIts key (Settings, Accept a device):\n%s\n\nIts invitation link (Add someone, Open a link you got); a link lasts an hour and admits one person:\n%s\n' "$(date -u +%H:%M)" "$key" "$link" > /tmp/bot.txt
+              push cloud /tmp/bot.txt && echo "published link at $(date -u +%H:%M:%S)"
+            fi
+            # Test persons' keys, which the bot accepts without proof, read through the API (the raw files are
+            # cached for minutes); a new one gets a fresh link, so that a test opens a link of a known age.
+            if curl -s -f -H "Authorization: Bearer ${{ github.token }}" -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/${{ github.repository }}/contents/accept.txt?ref=accept" -o /tmp/gbot/accept.txt.new; then
+              if ! cmp -s /tmp/gbot/accept.txt.new /tmp/gbot/accept.txt; then
+                mv /tmp/gbot/accept.txt.new /tmp/gbot/accept.txt
+                sleep 2; curl -s http://127.0.0.1:6001/newlink > /dev/null || true; echo "new link for a test person at $(date -u +%H:%M:%S)"
+              fi
+            fi
+          done
+      - name: What the bot did
+        if: always()
+        run: grep -v -E 'Peer updated|Retransmit|settled|CERTIFICATE' /tmp/gbot.log | cut -c1-220 | tail -300 || true
+      - name: The next run
+        # Not where a newer run cancelled this one: that one is the bot now.
+        if: ${{ !cancelled() }}
+        run: |
+          curl -s -X POST -H "Authorization: Bearer ${{ github.token }}" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/cloud-bot.yml/dispatches" -d '{"ref":"main"}'
