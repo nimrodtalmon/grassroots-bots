@@ -31,7 +31,6 @@ import '../../../glp_multiagent/lib/ui_runtime/bridge.dart' show questionAt;
 import '../../../glp_multiagent/lib/ui_runtime/term.dart';
 
 /// The chess package, by name and hash, as the Chess contract names it (programs/gce/chess/Chess-functions.glp).
-const String chess = 'chess@fa576538de0de0c1b2634077ffd947801318cbca09ab82a85ab51681fc66e0db';
 
 String _state = 'starting';
 String? _key, _link;
@@ -102,8 +101,24 @@ Future<void> _run(String? programsArg, String dataArg) async {
   _state = 'copying the programs';
   await _copyLf(Directory(programsArg).absolute, Directory(programs));
   final core = [programs, 'social', 'graph', 'core'].join(sep);
-  final store = [programs, 'gce', 'chess', 'store'].join(sep);
+  // One store of packages for the bot, as a device has (lib/glp_sources.dart): every package of every program's
+  // store, one file per hash.
+  final store = [data.absolute.path, 'store'].join(sep);
+  Directory([store, 'packages'].join(sep)).createSync(recursive: true);
+  await for (final f in Directory(programs).list(recursive: true)) {
+    if (f is File && f.path.endsWith('.gpkg') && f.parent.path.endsWith('${sep}store${sep}packages')) {
+      f.copySync([store, 'packages', f.uri.pathSegments.last].join(sep));
+    }
+  }
   connectPackageStore(store);
+  // The packages the two games pin, by name and hash, from their package maps.
+  String pinned(String file) {
+    final m = jsonDecode(File([programs, 'gce', ...file.split('/')].join(sep)).readAsStringSync()) as Map<String, dynamic>;
+    final p = (m['packages'] as List).first as Map<String, dynamic>;
+    return '${p['name']}@${p['hash']}';
+  }
+  final chess = pinned('chess/Chess.packages.json');
+  final tictactoe = File([core, 'tictactoe.glpw'].join(sep)).existsSync() ? pinned('tictactoe/Tic-Tac-Toe.packages.json') : null;
 
   _state = 'loading libsodium';
   final sodium = await initHeadlessSodium();
@@ -138,7 +153,7 @@ Future<void> _run(String? programsArg, String dataArg) async {
   _key = network.getIdentity().hex;
   _line('READY ${layer.boundPort} $_key');
 
-  final bot = GrassrootsBot(host, core: core, chess: chess, packages: PackageHost(PackageStore(Directory(store)), null))
+  final bot = GrassrootsBot(host, core: core, chess: chess, tictactoe: tictactoe, packages: PackageHost(PackageStore(Directory(store)), null))
     ..onAct = ((w) {
       if (w.startsWith('LINK ')) _link = w.substring(5).trim();
       _line('BOT $w');

@@ -30,6 +30,7 @@ import '../../../glp_multiagent/lib/ui_runtime/runtime.dart';
 import '../../../glp_multiagent/lib/ui_runtime/term.dart';
 
 const String chessPkg = 'chess@fa576538de0de0c1b2634077ffd947801318cbca09ab82a85ab51681fc66e0db';
+const String tttPkg = 'tictactoe@1001e1702e06b9b20226aaa3d7a2cde23fd0f3e324530fdfdbefe3832f02dbbd';
 final Stopwatch clock = Stopwatch()..start();
 void say(String l) => stdout.writeln('[${(clock.elapsedMilliseconds / 1000).toStringAsFixed(1)}s] $l');
 
@@ -107,9 +108,17 @@ Future<void> main(List<String> argv) async {
   final programs = Directory(opt('programs') ?? '../../programs').absolute.path;
   final minutes = int.tryParse(opt('minutes') ?? '') ?? 6;
   final core = '$programs/social/graph/core';
-  final store = '$programs/gce/chess/store';
-  connectPackageStore(store);
   final tmp = Directory.systemTemp.createTempSync('gbot-e2e');
+  // One store of every program's packages, as the bot has (gbot.dart).
+  final store = '${tmp.path}/store';
+  Directory('$store/packages').createSync(recursive: true);
+  for (final f in Directory(programs).listSync(recursive: true)) {
+    if (f is File && f.path.endsWith('.gpkg') && f.parent.path.endsWith('/store/packages')) {
+      f.copySync('$store/packages/${f.uri.pathSegments.last}');
+    }
+  }
+  connectPackageStore(store);
+  final withTtt = argv.contains('--tictactoe');
   final sodium = await initHeadlessSodium();
   var ok = false;
   try {
@@ -129,6 +138,11 @@ Future<void> main(List<String> argv) async {
           rootSelfGlpPath: '$programs/self.glp',
           network: HeadlessGlpNetwork(rvLayer),
           stateStore: FileAgentStateStore('${tmp.path}/rv.state'));
+      if (Platform.environment['E2E_RV'] != null) {
+        rv.onLog = (tag, m) {
+          if (m.startsWith('MAD_') && !m.contains('REDUCE')) say('RV $m');
+        };
+      }
       late final List<Service> services;
       if (real) {
         services = readServices(core);
@@ -143,7 +157,8 @@ Future<void> main(List<String> argv) async {
 
       Future<(SuperAppHost, HeadlessGrassrootsNetwork)> person(String name) async {
         final id = await loadOrCreateIdentity('${tmp.path}/$name.json');
-        final store = name == 'bot' ? FileAgentStateStore('${tmp.path}/bot.state') : null;
+        // --keep-state: Alice keeps her state too, as the phone does across a change of network.
+        final store = name == 'bot' || argv.contains('--keep-state') ? FileAgentStateStore('${tmp.path}/$name.state') : null;
         final layer = HeadlessGrassrootsNetwork(
             identity: id, sodium: sodium, outboundQueueStore: FileOutboundQueueStore('${tmp.path}/$name-q.json'));
         final host = SuperAppHost(
@@ -170,7 +185,7 @@ Future<void> main(List<String> argv) async {
       if (argv.contains('--restart-bot')) {
         // The bot as on a server after a restart: it gets Chess and begins it, is saved, stopped, and started again
         // from its saved state.
-        final first = GrassrootsBot(botHost, core: core, chess: chessPkg, packages: PackageHost(PackageStore(Directory(store)), null));
+        final first = GrassrootsBot(botHost, core: core, chess: chessPkg, tictactoe: withTtt ? tttPkg : null, packages: PackageHost(PackageStore(Directory(store)), null));
         first.onAct = (l) => say('BOT(before) $l');
         first.start();
         await until(() => botHost.apps['chess']?.bridge.constructs.isNotEmpty ?? false, 'chess at the bot', const Duration(seconds: 60));
@@ -182,9 +197,9 @@ Future<void> main(List<String> argv) async {
         (botHost, botLayer) = await person('bot');
         say('bot restarted');
       }
-      final (alice, _) = await person('alice');
+      var (alice, aliceLayer) = await person('alice');
       final b = botHost.key, a = alice.key;
-      final bot = GrassrootsBot(botHost, core: core, chess: chessPkg, packages: PackageHost(PackageStore(Directory(store)), null));
+      final bot = GrassrootsBot(botHost, core: core, chess: chessPkg, tictactoe: withTtt ? tttPkg : null, packages: PackageHost(PackageStore(Directory(store)), null));
       String? link;
       bot.onAct = (l) {
         if (l.startsWith('LINK ')) link = l.substring(5);
@@ -195,6 +210,27 @@ Future<void> main(List<String> argv) async {
       say('alice vouch: ${request(alice.ui, GStruct('vouch', [GAtom(b)]))}');
       say('bot vouch: ${request(botHost.ui, GStruct('vouch', [GAtom(a)]))}');
       await until(() => link != null, 'the bot\'s link', const Duration(seconds: 60));
+      // --alice-again: Alice opens a first link and is told what happens, then comes back under the same key from a
+      // new address (a new layer, a new port), as a phone does on another network, and the rest runs with her there
+      // and a new link (GLP issue #249).
+      if (argv.contains('--alice-again')) {
+        final first = Uri.decodeComponent(Uri.parse(link!).fragment);
+        say('alice (first address) open_link: ${request(alice.ui, GStruct('open_link', [GString(first)]))}');
+        await until(() => notices(alice.ui).isNotEmpty, 'an answer at the first address', const Duration(seconds: 30));
+        for (final n in notices(alice.ui)) {
+          say('ALICE(first) told ${formatTerm(n).substring(0, formatTerm(n).length.clamp(0, 140))}');
+        }
+        if (argv.contains('--keep-state')) say('alice saved: ${await alice.save()}');
+        alice.dispose();
+        await aliceLayer.dispose();
+        await Future<void>.delayed(const Duration(seconds: 2));
+        (alice, aliceLayer) = await person('alice');
+        say('alice back under ${alice.key.substring(0, 8)} from a new address');
+        say('alice vouch: ${request(alice.ui, GStruct('vouch', [GAtom(b)]))}');
+        final old = link;
+        request(botHost.ui, const GAtom('invite_link'));
+        await until(() => link != old, 'a new link', const Duration(seconds: 60));
+      }
       final text = Uri.decodeComponent(Uri.parse(link!).fragment);
       // --wait N: Alice opens the link N seconds after the bot registered it, as a person does who copies it from
       // the bot's page some minutes later.
@@ -290,7 +326,60 @@ Future<void> main(List<String> argv) async {
 
       await until(() => ply() == 2, 'the bot\'s answer', Duration(minutes: minutes));
       say('THE BOT ANSWERED: ${displayText((atoms(chess).firstWhere((x) => ctorArgs(x).$1 == 'at') as GStruct).args[2])}');
-      ok = true;
+      if (!withTtt) {
+        ok = true;
+        return;
+      }
+      // Tic-Tac-Toe: Alice gets it and invites the bot, which starts a game; Alice marks the first free cell on
+      // her turn, until the game ends.
+      request(alice.ui, GStruct('trust', [
+        GAtom(Artefact.certifiedFromBytes(File('$core/tictactoe.glpw').readAsBytesSync())!.certificate.compilerKey!.hex)
+      ]));
+      request(alice.ui, const GStruct('install', [GAtom('tictactoe'), GString('tictactoe.glpw')]));
+      await until(() => alice.apps.containsKey('tictactoe'), 'Tic-Tac-Toe at Alice', const Duration(seconds: 60));
+      await alice.activate('tictactoe');
+      await until(() => botHost.apps.containsKey('tictactoe'), 'Tic-Tac-Toe at the bot', const Duration(seconds: 60));
+      request(alice.ui, GStruct('invite', [const GString('tictactoe'), GAtom(b)]));
+      final ttt = alice.apps['tictactoe']!;
+      OpenConstruct? tmenu() =>
+          ttt.bridge.constructs.where((c) => widgetName(c.widget) == 'social_menu' && questionAt(c.view) != null).firstOrNull;
+      await until(() => tmenu() != null, 'Tic-Tac-Toe drawn at Alice', const Duration(seconds: 60));
+      ttt.bridge.grant(tmenu()!.id, questionAt(tmenu()!.view)!, GStruct('propose', [GStruct('establish', [GAtom(a)])]));
+      final tsaid = <String>{};
+      Timer.periodic(const Duration(milliseconds: 300), (t) {
+        for (final c in ttt.bridge.constructs) {
+          final q = questionIn(c.view);
+          if (c.id != 0 && q != null && ctorArgs(c.view).$1 == 'approval' && tsaid.add('${c.id} ${formatTerm(q)}')) {
+            ttt.bridge.grant(c.id, q, const GAtom('yes'));
+            say('ALICE yes in tictactoe');
+          }
+        }
+      });
+      bool thas(String p) => atoms(ttt).any((x) => formatTerm(x).startsWith(p));
+      await until(() => thas('at('), 'a Tic-Tac-Toe game', Duration(minutes: minutes));
+      say('TIC-TAC-TOE started');
+      final played = <String>{};
+      final end = DateTime.now().add(Duration(minutes: minutes));
+      while (DateTime.now().isBefore(end)) {
+        if (!thas('at(')) break;
+        final x = atoms(ttt).where((x) => ctorArgs(x).$1 == 'at').firstOrNull as GStruct?;
+        if (x != null) {
+          final board = displayText(x.args[2]);
+          final xs = board.split('x').length - 1, os = board.split('o').length - 1;
+          final win = RegExp(r'(xxx|ooo)').hasMatch(board) || !board.contains('.');
+          if (xs > os && !win && played.add(board)) {
+            final cell = board.indexOf('.');
+            say('ALICE marks $cell on $board');
+            ttt.bridge.grant(tmenu()!.id, questionAt(tmenu()!.view)!, GStruct('propose', [
+              GStruct('play', [GAtom(a), GAtom(b), x.args[0], GInt(cell), x.args[2], const GAtom('')])
+            ]));
+          }
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
+      final last = atoms(ttt).where((x) => ['won', 'drawn', 'at'].contains(ctorArgs(x).$1)).map(formatTerm).join(' ');
+      say('TIC-TAC-TOE ended: $last');
+      ok = !thas('at(');
     }, zoneSpecification: ZoneSpecification(print: (self, parent, zone, line) {
       if (line.contains('Retransmitting handshake') || line.contains('CERTIFICATE REFUSED')) return;
       if (Platform.environment['E2E_LAYER'] != null) say('LAYER $line');

@@ -52,6 +52,10 @@ class GrassrootsBot {
 
   /// The chess package, by name and hash, as the Chess contract names it (programs/gce/chess/Chess-functions.glp).
   final String chess;
+
+  /// The tictactoe package, by name and hash (programs/gce/tictactoe/Tic-Tac-Toe.packages.json), where the bot plays
+  /// Tic-Tac-Toe too; null where it does not.
+  final String? tictactoe;
   final PackageHost packages;
 
   /// What it did, a line each.
@@ -65,7 +69,7 @@ class GrassrootsBot {
   bool _linkAsked = false;
   String? _link;
 
-  GrassrootsBot(this.host, {required this.core, required this.chess, required this.packages});
+  GrassrootsBot(this.host, {required this.core, required this.chess, this.tictactoe, required this.packages});
 
   /// When it started: after a restart its apps are drawn again only after a while, and none is installed before.
   final DateTime _started = DateTime.now();
@@ -135,12 +139,14 @@ class GrassrootsBot {
     _yes(host.ui, 'home', {'from', 'approval'});
     // Chess, got as a person gets it from the store.
     final settled = DateTime.now().difference(_started) > const Duration(seconds: 20);
-    if (settled && !host.apps.containsKey('chess') && _once('install chess', const Duration(minutes: 2))) {
-      final f = File('$core${Platform.pathSeparator}chess.glpw');
-      if (f.existsSync()) {
-        final compiler = Artefact.certifiedFromBytes(f.readAsBytesSync())?.certificate.compilerKey?.hex;
-        if (compiler != null) _request(GStruct('trust', [GAtom(compiler)]));
-        _request(GStruct('install', [const GAtom('chess'), const GString('chess.glpw')]));
+    for (final app in ['chess', if (tictactoe != null) 'tictactoe']) {
+      if (settled && !host.apps.containsKey(app) && _once('install $app', const Duration(minutes: 2))) {
+        final f = File('$core${Platform.pathSeparator}$app.glpw');
+        if (f.existsSync()) {
+          final compiler = Artefact.certifiedFromBytes(f.readAsBytesSync())?.certificate.compilerKey?.hex;
+          if (compiler != null) _request(GStruct('trust', [GAtom(compiler)]));
+          _request(GStruct('install', [GAtom(app), GString('$app.glpw')]));
+        }
       }
     }
     // Its invitation link, made once and printed.
@@ -168,6 +174,8 @@ class GrassrootsBot {
     }
     final c = host.apps['chess'];
     if (c != null) _chess(c);
+    final x = host.apps['tictactoe'];
+    if (x != null && tictactoe != null) _tictactoe(x);
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -194,11 +202,11 @@ class GrassrootsBot {
     return null;
   }
 
-  void _propose(UiRuntime r, GTerm act, String once, Duration every) {
+  void _propose(UiRuntime r, GTerm act, String once, Duration every, [String app = 'chess']) {
     final m = _menu(r);
-    if (m == null || !_once(once, every)) return;
+    if (m == null || !_once('$app $once', every)) return;
     r.bridge.grant(m.id, questionAt(m.view)!, GStruct('propose', [act]));
-    onAct?.call('proposed in chess ${formatTerm(act)}');
+    onAct?.call('proposed in $app ${formatTerm(act)}');
   }
 
   int _call(String fn, List<Object> args) {
@@ -301,5 +309,88 @@ class GrassrootsBot {
     }
     final all = captures.isNotEmpty ? captures : quiet;
     return all.isEmpty ? null : all[_random.nextInt(all.length)];
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Tic-Tac-Toe
+  // ---------------------------------------------------------------------------------------------------------------
+
+  int _ttt(String fn, List<Object> args) {
+    final r = packages.call(tictactoe!, fn, args);
+    return r.isEmpty ? 0 : r.first as int;
+  }
+
+  /// As in Chess: its identity, each friend known and befriended and offered a game where none is going with it;
+  /// in each game going, a mark where it is its turn (a cell that wins, else one that blocks a line, else the
+  /// centre, else any), and its claim of a game it won or a full board.
+  void _tictactoe(UiRuntime r) {
+    final atoms = _atoms(r);
+    if (atoms == null) return;
+    final meA = GAtom(me);
+    bool has(String f, [String? arg]) => atoms.any((a) {
+          final (g, xs) = ctorArgs(a);
+          return (g == f || (a is GAtom && a.name == f)) && (arg == null || (xs.isNotEmpty && displayText(xs[0]) == arg));
+        });
+    if (!has('identity')) {
+      _propose(r, GStruct('establish', [meA]), 'establish', const Duration(seconds: 10), 'tictactoe');
+      return;
+    }
+    _yes(r, 'tictactoe', {'approval'});
+    final going = {
+      for (final a in atoms)
+        if (ctorArgs(a) case ('at', [_, final opp, _])) displayText(opp)
+    };
+    final started = atoms.where((a) => ctorArgs(a).$1 == 'started').length;
+    for (final f in friends) {
+      final fa = GAtom(f);
+      if (!has('knows', f)) {
+        _propose(r, GStruct('acquaint', [meA, fa]), 'acquaint $f', const Duration(seconds: 30), 'tictactoe');
+      } else if (!has('friend', f)) {
+        _propose(r, GStruct('befriend', [meA, fa]), 'befriend $f', const Duration(seconds: 30), 'tictactoe');
+      } else if (!going.contains(f)) {
+        _propose(r, GStruct('start', [meA, fa, GString('ttt${started + 1}'), const GAtom('')]), 'start $f ${started + 1}',
+            const Duration(minutes: 5), 'tictactoe');
+      }
+    }
+    for (final a in atoms) {
+      if (ctorArgs(a) case ('at', [final game, final opp, final board])) {
+        final b = displayText(board);
+        final mark = atoms.firstWhere(
+            (x) => ctorArgs(x).$1 == 'mark' && ctorArgs(x).$2.length == 2 && displayText(ctorArgs(x).$2[0]) == displayText(game),
+            orElse: () => const GAtom(''));
+        if (mark is! GStruct) continue;
+        final mine = (mark.args[1] as GInt).value;
+        final winner = _ttt('winner', [b]);
+        if (winner == mine) {
+          _propose(r, GStruct('win', [meA, opp, game, board]), 'win $b', const Duration(minutes: 1), 'tictactoe');
+        } else if (winner == 3) {
+          _propose(r, GStruct('draw', [meA, opp, game, board]), 'draw $b', const Duration(minutes: 1), 'tictactoe');
+        } else if (winner == 0 && _ttt('turn', [b]) == mine) {
+          final cell = _cell(b, mine);
+          if (cell != null) {
+            _propose(r, GStruct('play', [meA, opp, game, GInt(cell), board, const GAtom('')]), 'play $b',
+                const Duration(minutes: 1), 'tictactoe');
+          }
+        }
+      }
+    }
+  }
+
+  /// The cell [side] marks on [board]: one that wins, else one that stops the other's line, else the centre, else any
+  /// free cell at random; null where none is free.
+  int? _cell(String board, int side) {
+    final free = [for (var c = 0; c < 9; c++) if (_ttt('legal', [c, board]) == 1) c];
+    if (free.isEmpty) return null;
+    final other = 3 - side;
+    final mine = side == 1 ? 'x' : 'o', theirs = side == 1 ? 'o' : 'x';
+    String put(int c, String m) => board.replaceRange(c, c + 1, m);
+    for (final c in free) {
+      if (_ttt('winner', [put(c, mine)]) == side) return c;
+    }
+    for (final c in free) {
+      if (_ttt('winner', [put(c, theirs)]) == other) return c;
+    }
+    if (free.contains(4)) return 4;
+    return free[_random.nextInt(free.length)];
   }
 }

@@ -49,6 +49,6 @@ it, then runs `servers/gbot`.
 ```bash
 git clone -b gpm-integration https://github.com/nimrodtalmon/GLP-nimrod glp
 cp -r overlay/. glp/
-cd glp/glp_runtime && dart pub get && printf ':artefact ../programs/gce/chess/chess ../programs/social/graph/core\n:quit\n' | dart run bin/glp_repl.dart
-cd ../servers/gbot && dart pub get && dart run bin/e2e.dart --programs ../../programs
+cd glp/glp_runtime && dart pub get && for p in chess/chess tictactoe/tictactoe; do printf ':artefact ../programs/gce/%s ../programs/social/graph/core\n:quit\n' $p | dart run bin/glp_repl.dart; done
+cd ../servers/gbot && dart pub get && dart run bin/e2e.dart --programs ../../programs   # --tictactoe: a game of Tic-Tac-Toe after the chess move
 ```
