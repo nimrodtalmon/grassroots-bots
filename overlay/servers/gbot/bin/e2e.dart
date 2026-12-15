@@ -6,6 +6,8 @@
 ///
 ///   dart run bin/e2e.dart --programs <programs> [--minutes 6]
 ///
+/// With --offered, Alice gets Chess from the bot, which gives it to each friend (GPD:3), instead of from her own file.
+///
 /// Prints each step and exits 0 when the bot has answered Alice's move, 1 otherwise.
 library;
 
@@ -171,7 +173,7 @@ Future<void> main(List<String> argv) async {
             stateStore: store,
             installedApp: const glp.Application(developer: 'bot', name: 'grassroots.bot', version: 1));
         host.onOutput = (l) {
-          if (l.startsWith('[ERROR]')) say('$name $l');
+          if (l.startsWith('[ERROR]') || l.contains('ABORT') || Platform.environment['E2E_ALL'] != null) say('$name $l');
         };
         if (!await layer.start()) throw StateError('$name port');
         await host.start();
@@ -288,10 +290,26 @@ Future<void> main(List<String> argv) async {
         }
       }
 
-      final compiler = Artefact.certifiedFromBytes(File('$core/chess.glpw').readAsBytesSync())!.certificate.compilerKey!.hex;
-      request(alice.ui, GStruct('trust', [GAtom(compiler)]));
-      request(alice.ui, const GStruct('install', [GAtom('chess'), GString('chess.glpw')]));
+      if (argv.contains('--offered')) {
+        // GPD:3 and 4: Chess as the bot gives it, its card on Alice's home answered yes.
+        OpenConstruct? card() => alice.ui.bridge.constructs
+            .where((c) => c.id != 0 && formatTerm(c.view).startsWith('approval(offered(') && formatTerm(c.view).contains(', chess)'))
+            .firstOrNull;
+        await until(() => card() != null, 'the bot\'s offer of Chess', Duration(minutes: minutes));
+        final c = card()!;
+        say('ALICE is offered: ${formatTerm(c.view).split('input(').first}');
+        alice.ui.bridge.grant(c.id, questionIn(c.view)!, const GAtom('yes'));
+      } else {
+        final compiler = Artefact.certifiedFromBytes(File('$core/chess.glpw').readAsBytesSync())!.certificate.compilerKey!.hex;
+        request(alice.ui, GStruct('trust', [GAtom(compiler)]));
+        request(alice.ui, const GStruct('install', [GAtom('chess'), GString('chess.glpw')]));
+      }
       await until(() => alice.apps.containsKey('chess'), 'Chess at Alice', const Duration(seconds: 60));
+      say('ALICE has Chess');
+      // Activated again until it runs: an activation that comes before the installation is left as it is.
+      final again = Timer.periodic(const Duration(seconds: 3), (_) {
+        if (alice.apps['chess']?.bridge.constructs.isEmpty ?? false) alice.activate('chess');
+      });
       await alice.activate('chess');
       await until(() => botHost.apps.containsKey('chess'), 'Chess at the bot', const Duration(seconds: 60));
       request(alice.ui, GStruct('invite', [const GString('chess'), GAtom(b)]));
@@ -299,6 +317,7 @@ Future<void> main(List<String> argv) async {
       OpenConstruct? menu() =>
           chess.bridge.constructs.where((c) => widgetName(c.widget) == 'social_menu' && questionAt(c.view) != null).firstOrNull;
       await until(() => menu() != null, 'Chess drawn at Alice', const Duration(seconds: 60));
+      again.cancel();
       chess.bridge.grant(menu()!.id, questionAt(menu()!.view)!, GStruct('propose', [GStruct('establish', [GAtom(a)])]));
       final said = <String>{};
       Timer.periodic(const Duration(milliseconds: 300), (t) {

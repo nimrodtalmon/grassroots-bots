@@ -16,6 +16,12 @@ Add someone, Open a link you got, and paste its link; befriend it, and start a
 game.  A link admits one person and lasts an hour; the bot makes a new one
 after each new friend and every 45 minutes.
 
+The bot also gives its apps to each new friend (Chess, Tic-Tac-Toe): the
+program itself, with its developer's warranty, travels to you over the
+friend channel (GPD:3, Offer), and your Home asks whether to install it
+(GPD:4).  No store and no server is involved: apps pass from friend to
+friend.
+
 ## How it is built
 
 The bot's code lives here, beside the GLP code it runs on, which it does not

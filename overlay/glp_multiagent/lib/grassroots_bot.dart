@@ -65,6 +65,7 @@ class GrassrootsBot {
   final Set<String> _answered = {};
   final Map<String, DateTime> _tried = {};
   final Set<String> _activated = {};
+  final Set<String> _offered = {};
   final Random _random = Random();
   bool _linkAsked = false;
   String? _link;
@@ -165,6 +166,20 @@ class GrassrootsBot {
     if (last != null && last != _link) {
       _link = last;
       onAct?.call('LINK $last');
+    }
+    // GPD:3, Offer: each app it has given to each friend, once since it started, one a tick; a friend who has the
+    // app already is told nothing (agent.glp, tell_offered/7).
+    if (settled) {
+      offer:
+      for (final f in friends) {
+        for (final app in host.apps.keys) {
+          if (_offered.add('$app $f')) {
+            _request(GStruct('offer', [GString(app), GAtom(f)]));
+            onAct?.call('offered $app to $f');
+            break offer;
+          }
+        }
+      }
     }
     for (final e in host.apps.entries) {
       if (e.value.bridge.constructs.isEmpty && _activated.add(e.key)) {
