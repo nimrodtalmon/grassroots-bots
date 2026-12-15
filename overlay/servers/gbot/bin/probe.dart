@@ -4,6 +4,10 @@
 /// agent say.  A headless agent has no attestation: the bot meets it only where the bot accepts its key.
 ///
 ///   dart run bin/probe.dart --programs <programs> --data <dir> [--vouch <key>] [--link <address>] [--seconds 90]
+///       [--play [--bare]]
+///
+/// --play plays a move of chess with the bot; with --bare the probe starts with no package at all and takes Chess
+/// and its package from the bot's offer (GPD:3; Packages:2 and 3).
 ///
 /// --data keeps its identity (identity.json), so that its key stays the same between runs; it prints the key first.
 library;
@@ -76,7 +80,11 @@ Future<void> main(List<String> argv) async {
   final data = Directory(opt('data') ?? 'probe-data')..createSync(recursive: true);
   final seconds = int.tryParse(opt('seconds') ?? '') ?? 90;
   final core = '$programs/social/graph/core';
-  connectPackageStore('$programs/gce/chess/store');
+  // With --bare, an empty store: Chess's package comes from the bot with Chess (Packages:2 and 3).
+  final bare = argv.contains('--bare');
+  final store = bare ? Directory('${data.path}/bare-store') : Directory('$programs/gce/chess/store');
+  if (bare && store.existsSync()) store.deleteSync(recursive: true);
+  connectPackageStore(store.path);
   await runZoned(() async {
     final sodium = await initHeadlessSodium();
     final id = await loadOrCreateIdentity('${data.path}/identity.json');
@@ -137,7 +145,7 @@ Future<void> main(List<String> argv) async {
     }
     final friends = notices(host.ui).where((n) => ctorArgs(n).$1 == 'connected').map((n) => displayText(ctorArgs(n).$2.single)).toList();
     var ok = friends.isNotEmpty;
-    if (ok && argv.contains('--play')) ok = await play(host, core, friends.first, stop);
+    if (ok && argv.contains('--play')) ok = await play(host, core, friends.first, stop, bare: bare, store: store.path);
     await host.save();
     exit(ok ? 0 : 1);
   }, zoneSpecification: ZoneSpecification(print: (self, parent, zone, line) {
@@ -149,7 +157,7 @@ Future<void> main(List<String> argv) async {
 
 /// Chess with the friend [b], as a person plays it on the phone: Chess got from the store, the friend invited,
 /// an identity set up, yes to what the friend proposes, e2-e4, and the friend's answer awaited.
-Future<bool> play(SuperAppHost host, String core, String b, DateTime stop) async {
+Future<bool> play(SuperAppHost host, String core, String b, DateTime stop, {bool bare = false, String store = ''}) async {
   Future<bool> until(bool Function() t) async {
     while (!t()) {
       if (DateTime.now().isAfter(stop)) return false;
@@ -159,10 +167,31 @@ Future<bool> play(SuperAppHost host, String core, String b, DateTime stop) async
   }
 
   final a = host.key;
-  final compiler = Artefact.certifiedFromBytes(File('$core/chess.glpw').readAsBytesSync())!.certificate.compilerKey!.hex;
-  request(host.ui, GStruct('trust', [GAtom(compiler)]));
-  request(host.ui, const GStruct('install', [GAtom('chess'), GString('chess.glpw')]));
+  if (bare) {
+    // Chess as the bot gives it (GPD:3), its card on home answered yes; its package came before it.
+    OpenConstruct? card() => host.ui.bridge.constructs
+        .where((c) => c.id != 0 && formatTerm(c.view).startsWith('approval(offered(') && formatTerm(c.view).contains(', chess)'))
+        .firstOrNull;
+    if (!await until(() => card() != null)) return _no('no offer of Chess');
+    host.ui.bridge.grant(card()!.id, questionIn(card()!.view)!, const GAtom('yes'));
+    say('PLAY took Chess from the bot');
+  } else {
+    final compiler = Artefact.certifiedFromBytes(File('$core/chess.glpw').readAsBytesSync())!.certificate.compilerKey!.hex;
+    request(host.ui, GStruct('trust', [GAtom(compiler)]));
+    request(host.ui, const GStruct('install', [GAtom('chess'), GString('chess.glpw')]));
+  }
   if (!await until(() => host.apps.containsKey('chess'))) return _no('no Chess');
+  if (bare) {
+    final got = Directory('$store/packages').existsSync()
+        ? Directory('$store/packages').listSync().map((f) => f.uri.pathSegments.last).toList()
+        : <String>[];
+    say('PLAY packages received from the bot: $got');
+    if (got.isEmpty) return _no('no package came with Chess');
+  }
+  // Activated again until it runs: an activation that comes before the installation is left as it is.
+  final again = Timer.periodic(const Duration(seconds: 3), (_) {
+    if (host.apps['chess']?.bridge.constructs.isEmpty ?? false) host.activate('chess');
+  });
   await host.activate('chess');
   request(host.ui, GStruct('invite', [const GString('chess'), GAtom(b)]));
   say('PLAY invited the bot');
@@ -170,6 +199,7 @@ Future<bool> play(SuperAppHost host, String core, String b, DateTime stop) async
   OpenConstruct? menu() =>
       chess.bridge.constructs.where((c) => ctorArgs(c.widget).$1 == 'named' && formatTerm(c.widget).contains('social_menu') && questionAt(c.view) != null).firstOrNull;
   if (!await until(() => menu() != null)) return _no('no Chess screen');
+  again.cancel();
   chess.bridge.grant(menu()!.id, questionAt(menu()!.view)!, GStruct('propose', [GStruct('establish', [GAtom(a)])]));
   say('PLAY set up my identity');
   final said = <String>{};
