@@ -318,17 +318,26 @@ Future<void> main(List<String> argv) async {
           chess.bridge.constructs.where((c) => widgetName(c.widget) == 'social_menu' && questionAt(c.view) != null).firstOrNull;
       await until(() => menu() != null, 'Chess drawn at Alice', const Duration(seconds: 60));
       again.cancel();
-      chess.bridge.grant(menu()!.id, questionAt(menu()!.view)!, GStruct('propose', [GStruct('establish', [GAtom(a)])]));
+      // --late-identity: Alice says yes to what the bot asks before she has an identity, as a phone's person may
+      // (the yes is refused by her machine), and sets up her identity after.
+      final late = argv.contains('--late-identity');
+      if (!late) chess.bridge.grant(menu()!.id, questionAt(menu()!.view)!, GStruct('propose', [GStruct('establish', [GAtom(a)])]));
       final said = <String>{};
       Timer.periodic(const Duration(milliseconds: 300), (t) {
         for (final c in chess.bridge.constructs) {
           final q = questionIn(c.view);
           if (c.id != 0 && q != null && ctorArgs(c.view).$1 == 'approval' && said.add('${c.id} ${formatTerm(q)}')) {
             chess.bridge.grant(c.id, q, const GAtom('yes'));
-            say('ALICE yes in chess');
+            say('ALICE yes in chess: ${formatTerm(c.view).split('input(').first}');
           }
         }
       });
+      if (late) {
+        await until(() => said.isNotEmpty, 'a question from the bot before an identity', const Duration(seconds: 90));
+        await Future<void>.delayed(const Duration(seconds: 5));
+        say('ALICE sets up her identity after saying yes');
+        chess.bridge.grant(menu()!.id, questionAt(menu()!.view)!, GStruct('propose', [GStruct('establish', [GAtom(a)])]));
+      }
       bool has(String p) => atoms(chess).any((x) => formatTerm(x).startsWith(p));
       await until(() => has('at('), 'a game', Duration(minutes: minutes));
       say('GAME started');
