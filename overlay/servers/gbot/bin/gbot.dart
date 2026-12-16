@@ -164,11 +164,22 @@ Future<void> _run(String? programsArg, String dataArg) async {
   // The keys the bot accepts without proof, a line each in accept.txt beside its data: a test person's headless
   // agent, which has no attestation as a phone has.  Read again every 20 seconds, a key added being accepted then.
   final accept = File('${data.path}${sep}accept.txt');
-  final accepted = <String>{};
+  final accepted = <String, DateTime>{};
   Timer.periodic(const Duration(seconds: 20), (_) {
     if (!accept.existsSync()) return;
-    for (final k in accept.readAsLinesSync().map((l) => l.trim()).where((l) => RegExp(r'^[0-9a-f]{64}$').hasMatch(l))) {
-      if (accepted.add(k)) _line('BOT accepts $k: ${_request(host, GStruct('vouch', [GAtom(k)]))}');
+    final keys = accept.readAsLinesSync().map((l) => l.trim()).where((l) => RegExp(r'^[0-9a-f]{64}$').hasMatch(l)).toList();
+    for (final k in keys) {
+      if (!accepted.containsKey(k)) {
+        accepted[k] = DateTime.now();
+        _line('BOT accepts $k: ${_request(host, GStruct('vouch', [GAtom(k)]))}');
+      }
+    }
+    // A test person is a test's for its run: one a newer test key replaced, or accepted over an hour ago, is
+    // forgotten by the script (GrassrootsBot.forgotten), which then proposes and offers it nothing more.
+    final now = DateTime.now();
+    for (final MapEntry(:key, :value) in accepted.entries) {
+      final gone = (keys.isNotEmpty && key != keys.last) || now.difference(value) > const Duration(hours: 1);
+      if (gone && bot.forgotten.add(key)) _line('BOT forgets the test person $key');
     }
   });
 

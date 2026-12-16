@@ -131,10 +131,14 @@ class GrassrootsBot {
     ];
   }
 
+  /// Friends the script leaves alone: test persons gone by (gbot.dart: a test key a newer one replaced, or accepted
+  /// over an hour ago), to whom it proposes and offers nothing more, so that the friends it serves are the live ones.
+  final Set<String> forgotten = {};
+
   List<String> get friends => {
         for (final n in _notices())
           if (ctorArgs(n) case ('connected', [final k])) displayText(k)
-      }.toList();
+      }.where((k) => !forgotten.contains(k)).toList();
 
   void tick() {
     _yes(host.ui, 'home', {'from', 'approval'});
