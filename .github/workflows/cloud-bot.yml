@@ -55,7 +55,7 @@ jobs:
             key=$(echo "$s" | jq -r '.key // empty' 2>/dev/null || true)
             if [ -n "$link" ] && [ "$link" != "$last" ]; then
               last="$link"
-              printf 'The Grassroots Bot, on a GitHub machine (%s UTC)\n\nIts key (Settings, Accept a device):\n%s\n\nIts invitation link (Add someone, Open a link you got); a link lasts an hour and admits one person:\n%s\n' "$(date -u +%H:%M)" "$key" "$link" > /tmp/bot.txt
+              printf 'The Grassroots Bot, on a GitHub machine (%s UTC)\n\nIts key (Settings, Accept a device):\n%s\n\nIts invitation link (Add someone, Open a link you got); a link lasts an hour and admits one person:\n%s\n\nThis run ends, and the bot comes back under a new key and link, at (seconds since 1970, UTC):\n%s\n' "$(date -u +%H:%M)" "$key" "$link" "$end" > /tmp/bot.txt
               push cloud /tmp/bot.txt && echo "published link at $(date -u +%H:%M:%S)"
             fi
             # Test persons' keys, which the bot accepts without proof, read through the API (the raw files are
