@@ -46,7 +46,7 @@ jobs:
             d=$(mktemp -d); cp "$2" "$d/$(basename "$2")"
             (cd $d && git init -q -b "$1" && git add . && git -c user.name="Grassroots Bot" -c user.email="bot@users.noreply.github.com" commit -qm "$1" && git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "$1")
           }
-          last=""
+          last=""; lastpk=""
           end=$(( $(date +%s) + 345*60 ))
           while [ $(date +%s) -lt $end ]; do
             sleep 20
@@ -57,6 +57,18 @@ jobs:
               last="$link"
               printf 'The Grassroots Bot, on a GitHub machine (%s UTC)\n\nIts key (Settings, Accept a device):\n%s\n\nIts invitation link (Add someone, Open a link you got); a link lasts an hour and admits one person:\n%s\n\nThis run ends, and the bot comes back under a new key and link, at (seconds since 1970, UTC):\n%s\n' "$(date -u +%H:%M)" "$key" "$link" "$end" > /tmp/bot.txt
               push cloud /tmp/bot.txt && echo "published link at $(date -u +%H:%M:%S)"
+            fi
+            # The emulator's key, which the phone drive of GLP-nimrod puts on its branch phone-key: added to the accept
+            # list, so that the drive needs nothing else running.
+            pk=$(curl -s -f -H "Authorization: Bearer ${{ github.token }}" -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/nimrodtalmon/GLP-nimrod/contents/key.txt?ref=phone-key" | tr -dc 0-9a-f || true)
+            if [ ${#pk} = 64 ] && [ "$pk" != "$lastpk" ]; then
+              lastpk="$pk"
+              mkdir -p /tmp/acc
+              curl -s -f -H "Authorization: Bearer ${{ github.token }}" -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/${{ github.repository }}/contents/accept.txt?ref=accept" -o /tmp/acc/old.txt || : > /tmp/acc/old.txt
+              if ! grep -q "$pk" /tmp/acc/old.txt; then
+                { cat /tmp/acc/old.txt; echo "$pk"; } | grep -E '^[0-9a-f]{64}$' | tail -5 > /tmp/acc/accept.txt
+                push accept /tmp/acc/accept.txt && echo "accepted the emulator's key at $(date -u +%H:%M:%S)"
+              fi
             fi
             # Test persons' keys, which the bot accepts without proof, read through the API (the raw files are
             # cached for minutes); a new one gets a fresh link, so that a test opens a link of a known age.
