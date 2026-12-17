@@ -253,7 +253,7 @@ class GrassrootsBot {
     }
     _yes(r, 'chess', {'approval'});
     // Each friend of its super-app: known, befriended, and offered a game where none is going with it.  A question is
-    // asked again only after ten minutes, so that one open question does not stack up on the friend's screen.
+    // asked again only after two minutes, so that one open question does not stack up on the friend's screen.
     final going = {
       for (final a in atoms)
         if (ctorArgs(a) case ('at', [_, final opp, _, _])) displayText(opp)
@@ -262,9 +262,9 @@ class GrassrootsBot {
     for (final f in friends) {
       final fa = GAtom(f);
       if (!has('knows', f)) {
-        _propose(r, GStruct('acquaint', [meA, fa]), 'acquaint $f', const Duration(minutes: 10));
+        _propose(r, GStruct('acquaint', [meA, fa]), 'acquaint $f', const Duration(minutes: 2));
       } else if (!has('friend', f)) {
-        _propose(r, GStruct('befriend', [meA, fa]), 'befriend $f', const Duration(minutes: 10));
+        _propose(r, GStruct('befriend', [meA, fa]), 'befriend $f', const Duration(minutes: 2));
       } else if (!going.contains(f)) {
         _propose(
             r,
@@ -363,9 +363,9 @@ class GrassrootsBot {
     for (final f in friends) {
       final fa = GAtom(f);
       if (!has('knows', f)) {
-        _propose(r, GStruct('acquaint', [meA, fa]), 'acquaint $f', const Duration(minutes: 10), 'tictactoe');
+        _propose(r, GStruct('acquaint', [meA, fa]), 'acquaint $f', const Duration(minutes: 2), 'tictactoe');
       } else if (!has('friend', f)) {
-        _propose(r, GStruct('befriend', [meA, fa]), 'befriend $f', const Duration(minutes: 10), 'tictactoe');
+        _propose(r, GStruct('befriend', [meA, fa]), 'befriend $f', const Duration(minutes: 2), 'tictactoe');
       } else if (!going.contains(f)) {
         _propose(r, GStruct('start', [meA, fa, GString('ttt${started + 1}'), const GAtom('')]), 'start $f ${started + 1}',
             const Duration(minutes: 5), 'tictactoe');
