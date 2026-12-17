@@ -131,8 +131,7 @@ class GrassrootsBot {
     ];
   }
 
-  /// Friends the script leaves alone: test persons gone by (gbot.dart: a test key a newer one replaced, or accepted
-  /// over an hour ago), to whom it proposes and offers nothing more, so that the friends it serves are the live ones.
+  /// Friends the script leaves alone: test persons gone by (gbot.dart: accepted over an hour ago), to whom it proposes and offers nothing more, so that the friends it serves are the live ones.
   final Set<String> forgotten = {};
 
   List<String> get friends => {

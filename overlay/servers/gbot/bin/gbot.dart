@@ -174,11 +174,12 @@ Future<void> _run(String? programsArg, String dataArg) async {
         _line('BOT accepts $k: ${_request(host, GStruct('vouch', [GAtom(k)]))}');
       }
     }
-    // A test person is a test's for its run: one a newer test key replaced, or accepted over an hour ago, is
-    // forgotten by the script (GrassrootsBot.forgotten), which then proposes and offers it nothing more.
+    // A test person is a test's for its run: one accepted over an hour ago is forgotten by the script
+    // (GrassrootsBot.forgotten), which then proposes and offers it nothing more.  Tests running side by side each
+    // keep their own for that hour.
     final now = DateTime.now();
     for (final MapEntry(:key, :value) in accepted.entries) {
-      final gone = (keys.isNotEmpty && key != keys.last) || now.difference(value) > const Duration(hours: 1);
+      final gone = now.difference(value) > const Duration(hours: 1);
       if (gone && bot.forgotten.add(key)) _line('BOT forgets the test person $key');
     }
   });
